@@ -1,7 +1,7 @@
+# Every service connected to this repository reads this file, so it must not
+# make a choice that is only right for one of them. Each service names its own
+# Dockerfile (RAILWAY_DOCKERFILE_PATH and the service's Dockerfile path setting)
+# and the web service carries its own healthcheck. Naming Dockerfile.web here
+# made the backup job build the web image, which has no pg_dump.
 [build]
 builder = "DOCKERFILE"
-dockerfilePath = "Dockerfile.web"
-
-[deploy]
-healthcheckPath = "/api/health"
-healthcheckTimeout = 60
