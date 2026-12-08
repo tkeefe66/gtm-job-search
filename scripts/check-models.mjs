@@ -12,8 +12,9 @@
 //
 // Each also has a JOBS_-prefixed alias, tried first. Claude Code's cloud
 // sessions do not pass a variable named ANTHROPIC_API_KEY through to the
-// session (it would change how Claude Code itself signs in), so the weekly
-// scheduled task could never see the key under its usual name.
+// session (it would change how Claude Code itself signs in). Nothing uses the
+// alias today — the weekly cloud task it was added for was removed — but it is
+// what makes the script runnable there.
 //
 // Imports the .ts price tables directly — Node 24 strips types, and those two
 // files have only type-only imports, so nothing else needs to resolve.
@@ -25,12 +26,12 @@ const TIMEOUT_MS = 20_000;
 // What counts as NEW. On this date the owner reviewed everything the providers
 // offered and chose the dropdown; older models left out were left out on
 // purpose. Only a model released AFTER it is a candidate for adding, which is
-// what the weekly scheduled task acts on (the `NEW_MODELS:` line below).
+// what the `NEW_MODELS:` line below reports.
 const REVIEWED_THROUGH = "2026-12-08";
 
 // Released after that date and deliberately NOT offered — for example a model
-// that failed the golden-set gate. Listed here so the weekly task does not
-// propose it again every week. Add the reason beside the id.
+// that failed the golden-set gate. Listed here so the check does not
+// report it as new on every run. Add the reason beside the id.
 const NOT_OFFERED = [
   // "provider-model-id", // why
 ];

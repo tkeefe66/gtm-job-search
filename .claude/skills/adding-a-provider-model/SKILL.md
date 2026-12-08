@@ -86,11 +86,14 @@ Measured 2026-12-08 (exact match per round; golden set captured on Sonnet 4.6):
 
 The probe files must be deleted before `npm run build` (the build typechecks `lib/`). PR → merge → `railway deployment list --service web --limit 1 --json` and compare `meta.commitHash` to `origin/main`. Then `npm run models:check` should no longer list the model.
 
-## The weekly scheduled task
+## Staying current is manual
 
-A cloud scheduled task runs `npm run models:check` weekly and acts on its last line, `NEW_MODELS: provider:id,…` or `NEW_MODELS: none`. "New" means released after `REVIEWED_THROUGH` in `scripts/check-models.mjs`, missing from the price tables, and not in `NOT_OFFERED`. It opens a PR and never merges.
+`npm run models:check` is run by hand; nothing runs it on a schedule. Its last line, `NEW_MODELS: provider:id,…` or `NEW_MODELS: none`, names models released after `REVIEWED_THROUGH` in `scripts/check-models.mjs` that are missing from the price tables and not in `NOT_OFFERED`. The report above it also lists older models left out on purpose — ignore those.
 
-- A model that fails the gate, or that the owner declines, goes in `NOT_OFFERED` with the reason — otherwise the task proposes it again every week.
-- A provider reported as `skipped` was NOT checked; `NEW_MODELS: none` says nothing about it.
-- The cloud environment holds its keys as `JOBS_ANTHROPIC_API_KEY` / `JOBS_OPENAI_API_KEY`. A variable named `ANTHROPIC_API_KEY` is NOT passed through to a cloud session (measured 2026-12-08: set in the same dialog as another variable that did arrive). `models:check` reads the alias first; for the probes pass `PROBE_KEY_ENV=JOBS_ANTHROPIC_API_KEY`, and load no `--env-file` there. Without a key the live calls and gate cannot run and the PR must say so in its title.
-- Network access for that environment must allow `api.anthropic.com` and `api.openai.com`.
+- A model that fails the gate, or that the owner declines, goes in `NOT_OFFERED` with the reason.
+- A provider reported as `skipped` was NOT checked; `NEW_MODELS: none` says nothing about it. OpenAI is skipped locally until `OPENAI_API_KEY` is in `.env.local`.
+- **A weekly cloud scheduled task for this was built and removed on 2026-12-08** at the owner's request — setting up keys in the cloud environment was not worth it. Do not re-propose it unless asked. If it is ever rebuilt: a variable named `ANTHROPIC_API_KEY` is not passed through to a cloud session, which is why the script also reads `JOBS_ANTHROPIC_API_KEY` / `JOBS_OPENAI_API_KEY`; the environment's network access must allow `api.anthropic.com` and `api.openai.com`; and a network secret does not replace the key header the script sends.
+
+## Shipped without the gate (owner's decision, 2026-12-08)
+
+`gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-terra` and `gpt-6-luna` are in the dropdown with NO live call and NO golden-set run — there was no OpenAI key. Three adapter assumptions are unverified: search content tokens appear in `usage.input_tokens`; a forced function call works with reasoning on; `max_tool_calls` caps the `web_search` tool. The first time an OpenAI key is available, run the live calls and the gate on all four before trusting them, and before touching `lib/providers/openai.ts`.
