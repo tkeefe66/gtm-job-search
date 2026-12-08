@@ -92,4 +92,5 @@ A cloud scheduled task runs `npm run models:check` weekly and acts on its last l
 
 - A model that fails the gate, or that the owner declines, goes in `NOT_OFFERED` with the reason — otherwise the task proposes it again every week.
 - A provider reported as `skipped` was NOT checked; `NEW_MODELS: none` says nothing about it.
-- The cloud environment needs its own `ANTHROPIC_API_KEY` / `OPENAI_API_KEY`; without them the live calls and gate cannot run and the PR must say so in its title.
+- The cloud environment holds its keys as `JOBS_ANTHROPIC_API_KEY` / `JOBS_OPENAI_API_KEY`. A variable named `ANTHROPIC_API_KEY` is NOT passed through to a cloud session (measured 2026-12-08: set in the same dialog as another variable that did arrive). `models:check` reads the alias first; for the probes pass `PROBE_KEY_ENV=JOBS_ANTHROPIC_API_KEY`, and load no `--env-file` there. Without a key the live calls and gate cannot run and the PR must say so in its title.
+- Network access for that environment must allow `api.anthropic.com` and `api.openai.com`.
