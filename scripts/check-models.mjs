@@ -10,6 +10,11 @@
 // Keys come from the environment: ANTHROPIC_API_KEY, OPENAI_API_KEY. A provider
 // with no key is skipped and said so; listing models costs nothing.
 //
+// Each also has a JOBS_-prefixed alias, tried first. Claude Code's cloud
+// sessions do not pass a variable named ANTHROPIC_API_KEY through to the
+// session (it would change how Claude Code itself signs in), so the weekly
+// scheduled task could never see the key under its usual name.
+//
 // Imports the .ts price tables directly — Node 24 strips types, and those two
 // files have only type-only imports, so nothing else needs to resolve.
 import { ANTHROPIC_PRICES } from "../lib/providers/anthropic-pricing.ts";
@@ -101,17 +106,17 @@ function report(provider, offered, listed) {
 }
 
 const providers = [
-  { name: "Anthropic", env: "ANTHROPIC_API_KEY", list: anthropicModels, listed: Object.keys(ANTHROPIC_PRICES) },
-  { name: "OpenAI", env: "OPENAI_API_KEY", list: openaiModels, listed: Object.keys(OPENAI_PRICES) },
+  { name: "Anthropic", env: "ANTHROPIC_API_KEY", alias: "JOBS_ANTHROPIC_API_KEY", list: anthropicModels, listed: Object.keys(ANTHROPIC_PRICES) },
+  { name: "OpenAI", env: "OPENAI_API_KEY", alias: "JOBS_OPENAI_API_KEY", list: openaiModels, listed: Object.keys(OPENAI_PRICES) },
 ];
 
 let failed = false;
 let checked = 0;
 const fresh = [];
 for (const p of providers) {
-  const key = process.env[p.env];
+  const key = process.env[p.alias] || process.env[p.env];
   if (!key) {
-    console.log(`\n${p.name}: skipped — ${p.env} is not set in the environment.`);
+    console.log(`\n${p.name}: skipped — neither ${p.alias} nor ${p.env} is set in the environment.`);
     continue;
   }
   try {
@@ -124,7 +129,7 @@ for (const p of providers) {
 }
 
 if (checked === 0 && !failed) {
-  console.error("\nNo provider was checked. Set ANTHROPIC_API_KEY and/or OPENAI_API_KEY and run again.");
+  console.error("\nNo provider was checked. Set ANTHROPIC_API_KEY and/or OPENAI_API_KEY (or their JOBS_-prefixed aliases) and run again.");
   failed = true;
 }
 // One machine-readable line: models released after the last review that are not
