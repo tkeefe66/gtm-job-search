@@ -1,5 +1,6 @@
 import { describe, expect, test, vi } from "vitest";
-import { createAnthropicProvider } from "./anthropic";
+import { ANTHROPIC_REQUEST_PROFILES, createAnthropicProvider } from "./anthropic";
+import { ANTHROPIC_PRICES } from "./anthropic-pricing";
 
 function fakeClient(response: unknown) {
   const create = vi.fn().mockResolvedValue(response);
@@ -190,5 +191,94 @@ describe("stop_reason", () => {
     });
 
     expect(out.stopReason).toBeNull();
+  });
+});
+
+// The request surface stopped being uniform after Claude 4.6. Each assertion
+// here is a 400 or a silently truncated answer when the profile is wrong.
+describe("per-model request profiles", () => {
+  const schema = { type: "object", properties: { score: { type: "number" } } };
+  const toolReply = {
+    content: [{ type: "thinking", thinking: "" }, { type: "tool_use", name: "emit", input: { score: 4 } }],
+    usage: { input_tokens: 10, output_tokens: 5 },
+    stop_reason: "tool_use",
+  };
+  const call = async (model: string, extra: Record<string, unknown> = {}, reply: unknown = toolReply) => {
+    const { factory, create } = fakeClient(reply);
+    const out = await createAnthropicProvider({ createClient: factory }).complete({
+      apiKey: "sk-ant-x", model, system: "s", prompt: "p", maxTokens: 500, ...extra,
+    });
+    return { body: create.mock.calls[0][0], out };
+  };
+
+  test("every priced model has an explicit profile, so a new price cannot ship on the pre-4.6 request shape by default", () => {
+    expect(Object.keys(ANTHROPIC_REQUEST_PROFILES).sort()).toEqual(Object.keys(ANTHROPIC_PRICES).sort());
+  });
+
+  test.each(["claude-sonnet-4-6", "claude-haiku-4-5-20251001"])("%s is sent exactly as before", async (model) => {
+    const { body } = await call(model);
+    expect(body).toEqual({ model, max_tokens: 500, system: "s", messages: [{ role: "user", content: "p" }] });
+  });
+
+  test.each(["claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2"])(
+    "%s never receives a forced tool choice, which it rejects with a 400",
+    async (model) => {
+      const { body, out } = await call(model, { jsonSchema: schema });
+      expect(body.tool_choice).toEqual({ type: "auto", disable_parallel_tool_use: true });
+      expect(body.system).toContain("s\n\n");
+      expect(body.system).toContain("`emit` tool");
+      // The tool block is found by type, not position: thinking comes first.
+      expect(JSON.parse(out.text)).toEqual({ score: 4 });
+    }
+  );
+
+  test("Haiku 5.5 keeps the forced tool and turns thinking off with `disabled`", async () => {
+    const { body } = await call("claude-haiku-5-5", { jsonSchema: schema });
+    expect(body.tool_choice).toEqual({ type: "tool", name: "emit" });
+    expect(body.thinking).toEqual({ type: "disabled" });
+    expect(body.max_tokens).toBe(500);
+    expect(body.system).toBe("s");
+  });
+
+  test("Sonnet 5.5 turns thinking off with `between_tools`, the only spelling it accepts", async () => {
+    const { body } = await call("claude-sonnet-5-5");
+    expect(body.thinking).toEqual({ type: "between_tools" });
+    expect(body.max_tokens).toBe(500);
+    expect(body.output_config).toBeUndefined();
+  });
+
+  test.each(["claude-opus-5-5", "claude-fable-5-2"])(
+    "%s cannot turn thinking off, so it runs at low effort with room for it above the caller's budget",
+    async (model) => {
+      const { body } = await call(model);
+      expect(body.thinking).toBeUndefined();
+      expect(body.output_config).toEqual({ effort: "low" });
+      expect(body.max_tokens).toBe(8_500);
+    }
+  );
+
+  test("a search carries the same profile as a completion", async () => {
+    const { factory, create } = fakeClient(textOnly);
+    await createAnthropicProvider({ createClient: factory }).searchAndComplete({
+      apiKey: "sk-ant-x", model: "claude-opus-5-5", system: "s", prompt: "p", maxTokens: 16_000, maxSearches: 3,
+    });
+    const body = create.mock.calls[0][0];
+    expect(body.max_tokens).toBe(24_000);
+    expect(body.output_config).toEqual({ effort: "low" });
+    expect(body.tools).toEqual([{ type: "web_search_20250305", name: "web_search", max_uses: 3 }]);
+  });
+
+  test("the key probe carries the profile, so a parameter the model rejects fails at save", async () => {
+    const { factory, create } = fakeClient(textOnly);
+    await createAnthropicProvider({ createClient: factory }).validateKey("sk-ant-x", "claude-sonnet-5-5");
+    expect(create.mock.calls[0][0].thinking).toEqual({ type: "between_tools" });
+  });
+
+  test("a Haiku 5.5 response over the long-prompt threshold is metered at the long-prompt rate", async () => {
+    const { out } = await call("claude-haiku-5-5", {}, {
+      content: [{ type: "text", text: "ok" }],
+      usage: { input_tokens: 90_000, cache_read_input_tokens: 20_000, output_tokens: 100 },
+    });
+    expect(out.usage).toEqual({ inputTokens: 450_000, cachedInputTokens: 100_000, outputTokens: 500, searches: 0 });
   });
 });
