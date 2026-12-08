@@ -25,6 +25,11 @@ export default function ApiKeyPanel({ onReady, onStatusChange, compact = false, 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  // The model picker beside the saved key. Separate from the form below, which
+  // is only for pasting a different key.
+  const [changingModel, setChangingModel] = useState(false);
+  const [nextModel, setNextModel] = useState("");
+  const [modelChanged, setModelChanged] = useState(false);
 
   async function load() {
     try {
@@ -58,12 +63,12 @@ export default function ApiKeyPanel({ onReady, onStatusChange, compact = false, 
   }
 
   async function changeModel() {
-    setBusy(true); setSaved(false); setError(null);
+    setBusy(true); setSaved(false); setModelChanged(false); setError(null);
     try {
-      const res = await changeApiKeyModel(modelDraft);
+      const res = await changeApiKeyModel(nextModel);
       const failure = describeWriteFailure(res.error, "save the new model");
       if (failure !== undefined) { setError(failure); return; }
-      setSaved(true); await load();
+      setChangingModel(false); setModelChanged(true); await load();
       router.refresh();
     } catch {
       setError("Could not change the model. Check your connection and try again.");
@@ -85,7 +90,9 @@ export default function ApiKeyPanel({ onReady, onStatusChange, compact = false, 
   }
 
   if (!status) return <Spinner label="Loading API key" />;
-  const modelOnlyChange = isModelOnlyChange(status, providerDraft, modelDraft);
+  const savedChoice = providerChoice(status.provider);
+  const currentModel = status.model || savedChoice?.defaultModel || "";
+  const canSaveModel = status.provider !== undefined && isModelOnlyChange(status, status.provider, nextModel);
 
   return (
     <section className={compact ? "mt-4" : "mt-10"}>
@@ -128,6 +135,15 @@ export default function ApiKeyPanel({ onReady, onStatusChange, compact = false, 
             {status.provider && ` · ${status.provider}`}
             {` · ${status.model ?? providerChoice(status.provider)?.defaultModel ?? "default model"}`}
           </span>
+          {savedChoice && !changingModel && (
+            <button
+              disabled={busy}
+              onClick={() => { setNextModel(currentModel); setChangingModel(true); setModelChanged(false); setSaved(false); setError(null); }}
+              className="rounded border border-slate px-2 py-1 text-xs hover:border-ink disabled:opacity-40"
+            >
+              Change model
+            </button>
+          )}
           <button
             disabled={busy}
             onClick={() => void remove()}
@@ -137,6 +153,36 @@ export default function ApiKeyPanel({ onReady, onStatusChange, compact = false, 
           </button>
         </div>
       )}
+      {status.present && savedChoice && changingModel && (
+        <div className="mt-3 rounded-lg border border-slate bg-white p-3">
+          <label className="text-sm font-medium">Model for your saved key
+            <select aria-label="Model for your saved key" disabled={busy} value={nextModel} onChange={e => setNextModel(e.target.value)} className="mt-1 block w-full max-w-sm rounded-lg border border-slate bg-white px-3 py-2">
+              {savedChoice.models.map(model => <option key={model} value={model}>{modelLabel(model)}</option>)}
+            </select>
+          </label>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <button
+              disabled={busy || !canSaveModel}
+              onClick={() => void changeModel()}
+              className="rounded-lg bg-ink px-3 py-2 text-sm font-medium text-white disabled:opacity-40"
+            >
+              {busy ? "Verifying…" : "Save model"}
+            </button>
+            <button
+              disabled={busy}
+              onClick={() => setChangingModel(false)}
+              className="rounded-lg border border-slate px-3 py-2 text-sm hover:border-ink disabled:opacity-40"
+            >
+              Cancel
+            </button>
+          </div>
+          <p className="mt-2 text-sm text-ink/60">Your saved key is kept. It is checked on the new model with a small API request.</p>
+        </div>
+      )}
+      {modelChanged && error === null && (
+        <p className="mt-3 text-sm text-[#166534]">Model changed to {modelLabel(currentModel)}.</p>
+      )}
+      {status.present && <h3 className="mt-6 text-sm font-medium">Use a different key or provider</h3>}
 
       {/*
         The form renders in BOTH states, model field included. It used to render
@@ -174,17 +220,17 @@ export default function ApiKeyPanel({ onReady, onStatusChange, compact = false, 
             className="w-full max-w-sm rounded-lg border border-slate px-3 py-2 font-mono text-sm"
           />
           <button
-            disabled={busy || (draft.trim().length === 0 && !modelOnlyChange)}
-            onClick={() => void (draft.trim().length === 0 ? changeModel() : save())}
+            disabled={busy || draft.trim().length === 0}
+            onClick={() => void save()}
             className="rounded-lg bg-ink px-3 py-2 text-sm font-medium text-white disabled:opacity-40"
           >
-            {busy ? "Verifying…" : modelOnlyChange && draft.trim().length === 0 ? "Change model" : status.present ? "Replace key" : "Save key"}
+            {busy ? "Verifying…" : status.present ? "Replace key" : "Save key"}
           </button>
         </div>
         <p className="mt-2 text-sm text-ink/60">
           {status.present ? (
             <>
-              To change only the model, pick it and choose Change model — your saved key is kept and verified on the new model. Changing provider needs that provider&apos;s key.
+              Pasting a key here replaces the saved one. To keep your key and only switch models, use Change model above.
             </>
           ) : (
             <>Only supported models with usage pricing are listed.</>
