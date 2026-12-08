@@ -80,7 +80,7 @@ Measured 2026-12-08 (exact match per round; golden set captured on Sonnet 4.6):
 | `claude-haiku-5-5` | 87 / 87 / 87 | pass ×3 | deterministic |
 | `claude-sonnet-5-5` | 77 / 77 / 80 | pass ×3 | harsher by one on ~6 roles |
 | `claude-opus-5-5` | 70 / 70 / 70 | pass ×3 | exactly AT the 70% floor; deterministic |
-| `claude-fable-5-2` | 77 / 73 / 80 | **fail 1 of 3** | Quietco scored 5 (expected 4) in one round; scores vary between rounds |
+| `claude-fable-5-2` | 77 / 73 / 80 | **fail 1 of 3** | Quietco scored 5 (expected 4) in one round; scores vary between rounds. Kept by the owner's decision (2026-12-08), labelled "fit scores vary run to run" |
 
 ## Ship
 
