@@ -31,6 +31,10 @@ export function modelLabel(model: string): string {
     "claude-haiku-5-5": "Claude Haiku 5.5 (lowest cost)",
     "claude-haiku-4-5-20251001": "Claude Haiku 4.5 (lower cost)",
     "gpt-4.1": "GPT-4.1",
+    "gpt-6.2-sol": "GPT-6.2 Sol",
+    "gpt-6.2-astra": "GPT-6.2 Astra (highest cost)",
+    "gpt-6.1-terra": "GPT-6.1 Terra (lower cost)",
+    "gpt-6-luna": "GPT-6 Luna (lowest cost)",
     "gpt-4.1-mini": "GPT-4.1 mini (lower cost)",
     "gemini-2.5-flash": "Gemini 2.5 Flash",
   };

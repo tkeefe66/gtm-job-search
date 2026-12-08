@@ -1,5 +1,5 @@
 import { ANTHROPIC_PRICES } from "./anthropic-pricing";
-import { OPENAI_PRICES } from "./openai-pricing";
+import { OPENAI_PRICES, openaiSearchMicrousd } from "./openai-pricing";
 import { GOOGLE_PRICED_MODELS } from "./google-pricing";
 import type { ProviderId, Usage } from "./types";
 import { ProviderUsageUnknownError } from "./errors";
@@ -20,7 +20,7 @@ export function pricingSnapshot(provider: ProviderId, model: string) {
   return { provider, model, version: PRICING_VERSION, ...rate,
     cacheWrite5m: provider === "anthropic" ? rate.input * 1.25 : 0,
     cacheWrite1h: provider === "anthropic" ? rate.input * 2 : 0,
-    searchMicrousd: provider === "anthropic" ? 10000 : provider === "openai" ? 25000 : 35000,
+    searchMicrousd: provider === "anthropic" ? 10000 : provider === "openai" ? openaiSearchMicrousd(model) : 35000,
     searchUnit: provider === "google" ? "grounded-request" : "search",
   };
 }
