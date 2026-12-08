@@ -36,3 +36,24 @@ export function modelLabel(model: string): string {
   };
   return labels[model] ?? model;
 }
+
+/**
+ * Whether the form describes a change of MODEL ALONE on a saved key — the one
+ * edit that needs no key pasted, because the server can re-seal the key it
+ * already holds. A different provider is a different secret and is never this.
+ *
+ * Pure and here, not a ternary in the panel: a component's JSX is reachable
+ * from no test in this repo.
+ */
+export function isModelOnlyChange(
+  saved: { present: boolean; provider?: string; model?: string | null },
+  providerDraft: string,
+  modelDraft: string
+): boolean {
+  if (!saved.present || saved.provider !== providerDraft) return false;
+  const choice = providerChoice(providerDraft);
+  if (!choice) return false;
+  const current = saved.model || choice.defaultModel;
+  const wanted = modelDraft || choice.defaultModel;
+  return wanted !== current && choice.models.includes(wanted);
+}
