@@ -3,7 +3,7 @@
 import { requireActor } from "@/lib/require-actor";
 import { resolveTenantId } from "@/lib/tenant";
 import { rawQuery } from "@/lib/supabase";
-import { seal, lastFour } from "@/lib/secret-box";
+import { seal, open, lastFour } from "@/lib/secret-box";
 import { describeWriteFailure } from "@/lib/write-failure";
 import { providerFor } from "@/lib/providers/registry";
 import type { Provider } from "@/lib/providers/types";
@@ -177,4 +177,91 @@ export async function removeApiKey(): Promise<{ error?: string }> {
     "remove your API key"
   );
   return described !== undefined ? { error: described } : {};
+}
+
+/**
+ * Move the saved key to a different model WITHOUT asking for the key again.
+ *
+ * The model is bound into the stored key's AEAD additional data, so a model
+ * change cannot be a plain column update — the row would stop opening. The
+ * server already opens this key for every model call (lib/metered.ts), so it
+ * opens it here once more, proves it works on the new model, and re-seals it
+ * under the new binding. The plaintext never leaves this function: it is not
+ * returned, logged, or sent anywhere but the provider it already belongs to.
+ *
+ * Same provider only. Another provider's key is a different secret, and that
+ * still has to be pasted.
+ *
+ * Not rate-limited like `saveApiKey`: that limit exists because a submitted key
+ * makes the endpoint a validation oracle, and nothing is submitted here.
+ */
+export async function changeApiKeyModel(model: string): Promise<{ error?: string }> {
+  await requireActor();
+  const tenantId = await resolveTenantId();
+
+  const { data, error: readError } = await rawQuery<{
+    key_id: string; aad_version: number; ciphertext: string; nonce: string; auth_tag: string;
+    provider: string; model: string | null; last_four: string;
+  }>(
+    `select key_id, aad_version, ciphertext, nonce, auth_tag, provider, model, last_four
+       from tenant_api_keys where tenant_id = $1`,
+    [tenantId],
+    tenantId
+  );
+  const readFailure = describeWriteFailure(readError ? readError.message : undefined, "load your API key");
+  if (readFailure !== undefined) return { error: readFailure };
+  const row = data[0];
+  if (!row) return { error: "There is no saved key to change the model on. Paste a key and save it first." };
+
+  let provider: Provider;
+  try { provider = providerFor(row.provider); }
+  catch { return { error: "Your saved key uses a provider this app no longer supports. Paste a key for a supported provider." }; }
+
+  const next = model.trim() || provider.defaultModel;
+  if (!provider.pricedModels.includes(next)) {
+    return {
+      error:
+        `This app can only meter spend on models it has a price for. ` +
+        `Choose one of: ${provider.pricedModels.join(", ")}.`,
+    };
+  }
+  if (next === (row.model ?? provider.defaultModel)) return {};
+
+  const plain = open(
+    { keyId: row.key_id, aadVersion: row.aad_version, ciphertext: row.ciphertext, nonce: row.nonce, authTag: row.auth_tag },
+    { tenantId, provider: row.provider, model: row.model }
+  );
+  if (plain === null) {
+    console.error("api-key: a stored API key could not be opened for a model change");
+    return { error: "Your saved key could not be read. Paste the key again to save it on the new model." };
+  }
+
+  let verdict;
+  try { verdict = await provider.validateKey(plain, next); }
+  catch {
+    console.warn(`api-key: ${row.provider} verification request failed during a model change`);
+    return { error: `Could not verify your saved key on ${next}. Check the provider's service status and try again. Your current model is unchanged.` };
+  }
+  if (!verdict.ok) {
+    return { error: `Your saved key does not work on ${next}. Check that the key has access to that model. Your current model is unchanged.` };
+  }
+
+  const sealed = seal(plain, { tenantId, provider: row.provider, model: next });
+  // Matched on the OLD ciphertext: if the key was replaced or removed while the
+  // provider was being asked, this must not overwrite the newer row.
+  const { data: updated, error } = await rawQuery<{ tenant_id: string }>(
+    `update tenant_api_keys
+        set key_id = $2, aad_version = $3, ciphertext = $4, nonce = $5, auth_tag = $6,
+            model = $7, status = 'ok', last_verified_at = now()
+      where tenant_id = $1 and ciphertext = $8
+      returning tenant_id`,
+    [tenantId, sealed.keyId, sealed.aadVersion, sealed.ciphertext, sealed.nonce, sealed.authTag, next, row.ciphertext],
+    tenantId
+  );
+  const described = describeWriteFailure(error ? error.message : undefined, "save the new model");
+  if (described !== undefined) return { error: described };
+  if (updated.length === 0) {
+    return { error: "Your saved key changed while the model was being switched. Reload the page and try again." };
+  }
+  return {};
 }

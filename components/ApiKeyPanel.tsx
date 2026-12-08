@@ -2,8 +2,8 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { getApiKeyStatus, saveApiKey, removeApiKey, type ApiKeyStatus } from "@/app/actions/api-key";
-import { PROVIDER_CHOICES, modelLabel, providerChoice, providerLabel, isSupportedProvider } from "@/lib/providers/catalog";
+import { getApiKeyStatus, saveApiKey, changeApiKeyModel, removeApiKey, type ApiKeyStatus } from "@/app/actions/api-key";
+import { PROVIDER_CHOICES, modelLabel, providerChoice, providerLabel, isSupportedProvider, isModelOnlyChange } from "@/lib/providers/catalog";
 import type { ProviderId } from "@/lib/providers/types";
 import { describeWriteFailure } from "@/lib/write-failure";
 import { Spinner } from "./ui";
@@ -57,6 +57,19 @@ export default function ApiKeyPanel({ onReady, onStatusChange, compact = false, 
     } finally { setBusy(false); }
   }
 
+  async function changeModel() {
+    setBusy(true); setSaved(false); setError(null);
+    try {
+      const res = await changeApiKeyModel(modelDraft);
+      const failure = describeWriteFailure(res.error, "save the new model");
+      if (failure !== undefined) { setError(failure); return; }
+      setSaved(true); await load();
+      router.refresh();
+    } catch {
+      setError("Could not change the model. Check your connection and try again.");
+    } finally { setBusy(false); }
+  }
+
   async function remove() {
     setBusy(true); setSaved(false);
     try {
@@ -72,6 +85,7 @@ export default function ApiKeyPanel({ onReady, onStatusChange, compact = false, 
   }
 
   if (!status) return <Spinner label="Loading API key" />;
+  const modelOnlyChange = isModelOnlyChange(status, providerDraft, modelDraft);
 
   return (
     <section className={compact ? "mt-4" : "mt-10"}>
@@ -160,17 +174,17 @@ export default function ApiKeyPanel({ onReady, onStatusChange, compact = false, 
             className="w-full max-w-sm rounded-lg border border-slate px-3 py-2 font-mono text-sm"
           />
           <button
-            disabled={busy || draft.trim().length === 0}
-            onClick={() => void save()}
+            disabled={busy || (draft.trim().length === 0 && !modelOnlyChange)}
+            onClick={() => void (draft.trim().length === 0 ? changeModel() : save())}
             className="rounded-lg bg-ink px-3 py-2 text-sm font-medium text-white disabled:opacity-40"
           >
-            {busy ? "Verifying…" : status.present ? "Replace key" : "Save key"}
+            {busy ? "Verifying…" : modelOnlyChange && draft.trim().length === 0 ? "Change model" : status.present ? "Replace key" : "Save key"}
           </button>
         </div>
         <p className="mt-2 text-sm text-ink/60">
           {status.present ? (
             <>
-              Changing provider or model replaces the saved connection. Paste the matching key again to verify it.
+              To change only the model, pick it and choose Change model — your saved key is kept and verified on the new model. Changing provider needs that provider&apos;s key.
             </>
           ) : (
             <>Only supported models with usage pricing are listed.</>
