@@ -25,6 +25,10 @@ export function isSupportedProvider(id: string): id is ProviderId {
 export function modelLabel(model: string): string {
   const labels: Record<string, string> = {
     "claude-sonnet-4-6": "Claude Sonnet 4.6",
+    "claude-sonnet-5-5": "Claude Sonnet 5.5",
+    "claude-opus-5-5": "Claude Opus 5.5 (higher cost)",
+    "claude-fable-5-2": "Claude Fable 5.2 (highest cost)",
+    "claude-haiku-5-5": "Claude Haiku 5.5 (lowest cost)",
     "claude-haiku-4-5-20251001": "Claude Haiku 4.5 (lower cost)",
     "gpt-4.1": "GPT-4.1",
     "gpt-4.1-mini": "GPT-4.1 mini (lower cost)",

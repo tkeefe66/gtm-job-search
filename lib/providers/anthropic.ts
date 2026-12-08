@@ -1,6 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { report } from "../usage.js";
-import { ANTHROPIC_DEFAULT_MODEL, ANTHROPIC_PRICES, anthropicCostCents } from "./anthropic-pricing";
+import { ANTHROPIC_DEFAULT_MODEL, ANTHROPIC_PRICES, anthropicBillableUsage, anthropicCostCents } from "./anthropic-pricing";
 import { ProviderRequestError, ProviderUsageUnknownError, safeProviderId, type ProviderMetadata } from "./errors";
 import { record, tokens } from "./http";
 import { effectiveSearchMode } from "./effective-search-mode";
@@ -34,6 +34,56 @@ function normaliseUsage(value: unknown, search: boolean, metadata: ProviderMetad
     };
   } catch { throw new ProviderUsageUnknownError(metadata); }
 }
+
+/**
+ * What each model's request has to look like. The API surface stopped being
+ * uniform after Claude 4.6, and every difference below is a 400 or a silently
+ * truncated answer when missed:
+ *
+ * - `forcedToolChoice`: Sonnet 5.5, Opus 5.5 and Fable 5.2 reject
+ *   `tool_choice: {type: "tool"}`. They get `auto` plus an instruction.
+ * - `extra`: thinking is ON by default from Haiku 5.5 up and is billed as
+ *   output against `max_tokens`. Every budget in this app was sized without
+ *   it, so it is turned off where the model allows (`disabled` on Haiku 5.5,
+ *   `between_tools` on Sonnet 5.5 — each rejects the other's spelling).
+ * - `thinkingHeadroom`: Opus 5.5 and Fable 5.2 cannot turn thinking off at
+ *   all. They run at low effort, with room added on top of the caller's
+ *   `maxTokens` so the answer is not cut off by thinking the caller never
+ *   budgeted for. `max_tokens` is a cap, not a charge.
+ *
+ * Every priced model must have an entry (a test asserts it): the fallback for
+ * an unlisted model is the pre-4.6 shape, which is wrong for anything new.
+ */
+export interface AnthropicRequestProfile {
+  forcedToolChoice: boolean;
+  extra: Record<string, unknown>;
+  thinkingHeadroom: number;
+}
+
+const PRE_THINKING: AnthropicRequestProfile = { forcedToolChoice: true, extra: {}, thinkingHeadroom: 0 };
+const ALWAYS_THINKING: AnthropicRequestProfile = {
+  forcedToolChoice: false,
+  extra: { output_config: { effort: "low" } },
+  thinkingHeadroom: 8_000,
+};
+
+export const ANTHROPIC_REQUEST_PROFILES: Record<string, AnthropicRequestProfile> = {
+  "claude-sonnet-4-6": PRE_THINKING,
+  "claude-haiku-4-5-20251001": PRE_THINKING,
+  "claude-haiku-5-5": { forcedToolChoice: true, extra: { thinking: { type: "disabled" } }, thinkingHeadroom: 0 },
+  "claude-sonnet-5-5": { forcedToolChoice: false, extra: { thinking: { type: "between_tools" } }, thinkingHeadroom: 0 },
+  "claude-opus-5-5": ALWAYS_THINKING,
+  "claude-fable-5-2": ALWAYS_THINKING,
+};
+
+function profileFor(model: string): AnthropicRequestProfile {
+  return Object.prototype.hasOwnProperty.call(ANTHROPIC_REQUEST_PROFILES, model)
+    ? ANTHROPIC_REQUEST_PROFILES[model]
+    : PRE_THINKING;
+}
+
+const EMIT_INSTRUCTION =
+  "Return your answer only by calling the `emit` tool, exactly once. Do not reply in plain text.";
 
 function textOf(content: unknown[]): string {
   return content.map(record).filter(b => b.type === "text" && typeof b.text === "string")
@@ -69,7 +119,7 @@ export function createAnthropicProvider(deps: AnthropicDeps = {}): Provider {
     }
     const message = record(data);
     const metadata = { providerRequestId, providerResponseId: safeProviderId(message.id), stopReason: safeProviderId(message.stop_reason) };
-    const usage = normaliseUsage(message.usage, search, metadata);
+    const usage = anthropicBillableUsage(normaliseUsage(message.usage, search, metadata), opts.model);
     report("gtm-job-search", opts.model, message.usage);
     const content = Array.isArray(message.content) ? message.content : [];
     const toolBlock = opts.jsonSchema ? content.map(record).find(b => b.type === "tool_use" && b.name === "emit") : undefined;
@@ -82,10 +132,20 @@ export function createAnthropicProvider(deps: AnthropicDeps = {}): Provider {
     id: "anthropic", defaultModel: ANTHROPIC_DEFAULT_MODEL, searchCapEnforcement: "in-request",
     costCents: anthropicCostCents, pricedModels: Object.keys(ANTHROPIC_PRICES),
     complete(opts: CompleteOpts): Promise<Completion> {
-      const body: Record<string, unknown> = { model: opts.model, max_tokens: opts.maxTokens, system: opts.system, messages: [{ role: "user", content: opts.prompt }] };
+      const profile = profileFor(opts.model);
+      const body: Record<string, unknown> = { model: opts.model, max_tokens: opts.maxTokens + profile.thinkingHeadroom, system: opts.system, messages: [{ role: "user", content: opts.prompt }], ...profile.extra };
       if (opts.jsonSchema) {
         body.tools = [{ name: "emit", description: "Return the result.", input_schema: opts.jsonSchema }];
-        body.tool_choice = { type: "tool", name: "emit" };
+        if (profile.forcedToolChoice) {
+          body.tool_choice = { type: "tool", name: "emit" };
+        } else {
+          // These models 400 on a forced call. `auto` cannot guarantee the
+          // call, so the instruction asks for it; a reply that still comes
+          // back as prose is returned as text and fails the caller's own
+          // parse, visibly, rather than being invented here.
+          body.tool_choice = { type: "auto", disable_parallel_tool_use: true };
+          body.system = opts.system ? `${opts.system}\n\n${EMIT_INSTRUCTION}` : EMIT_INSTRUCTION;
+        }
       }
       return request(opts, body, false);
     },
@@ -97,14 +157,17 @@ export function createAnthropicProvider(deps: AnthropicDeps = {}): Provider {
       // https://platform.claude.com/docs/en/agents-and-tools/tool-use/web-search-tool
       const tool = { type: effectiveSearchMode("anthropic", opts.model, opts.searchMode) === "filtered" ? "web_search_20260209" : "web_search_20250305",
         name: "web_search", ...(opts.maxSearches !== undefined ? { max_uses: opts.maxSearches } : {}) };
-      return request(opts, { model: opts.model, max_tokens: opts.maxTokens, system: opts.system,
-        tools: [tool], messages: [{ role: "user", content: opts.prompt }] }, true);
+      const profile = profileFor(opts.model);
+      return request(opts, { model: opts.model, max_tokens: opts.maxTokens + profile.thinkingHeadroom, system: opts.system,
+        tools: [tool], messages: [{ role: "user", content: opts.prompt }], ...profile.extra }, true);
     },
     async validateKey(key: string, model: string): Promise<KeyVerdict> {
       if (!key.startsWith("sk-ant-")) return { ok: false, reason: "format" };
       try {
         // Existing one-token key probe stays outside tenant operation accounting.
-        await createClient(key).messages.create({ model, max_tokens: 1, messages: [{ role: "user", content: "hi" }] }, { timeout: 120000, maxRetries: 0 });
+        // It carries the model's request profile, so a parameter this model
+        // rejects fails HERE, at save, instead of on the first search.
+        await createClient(key).messages.create({ model, max_tokens: 1, messages: [{ role: "user", content: "hi" }], ...profileFor(model).extra }, { timeout: 120000, maxRetries: 0 });
         return { ok: true };
       } catch { return { ok: false, reason: "rejected" }; }
     },
