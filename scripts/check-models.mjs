@@ -17,6 +17,19 @@ import { OPENAI_PRICES } from "../lib/providers/openai-pricing.ts";
 
 const TIMEOUT_MS = 20_000;
 
+// What counts as NEW. On this date the owner reviewed everything the providers
+// offered and chose the dropdown; older models left out were left out on
+// purpose. Only a model released AFTER it is a candidate for adding, which is
+// what the weekly scheduled task acts on (the `NEW_MODELS:` line below).
+const REVIEWED_THROUGH = "2026-12-08";
+
+// Released after that date and deliberately NOT offered — for example a model
+// that failed the golden-set gate. Listed here so the weekly task does not
+// propose it again every week. Add the reason beside the id.
+const NOT_OFFERED = [
+  // "provider-model-id", // why
+];
+
 async function getJson(url, headers, provider) {
   let res;
   try {
@@ -81,7 +94,10 @@ function report(provider, offered, listed) {
     console.log("  In the dropdown but NOT offered to this key (retired, or no access):");
     for (const id of gone) console.log(`    ${id}`);
   }
-  return { missing: missing.length, gone: gone.length };
+  // A model with no release date is treated as new: silence here would hide it.
+  return missing
+    .filter((m) => !NOT_OFFERED.includes(m.id) && (!m.created || m.created.slice(0, 10) > REVIEWED_THROUGH))
+    .map((m) => m.id);
 }
 
 const providers = [
@@ -91,6 +107,7 @@ const providers = [
 
 let failed = false;
 let checked = 0;
+const fresh = [];
 for (const p of providers) {
   const key = process.env[p.env];
   if (!key) {
@@ -98,7 +115,7 @@ for (const p of providers) {
     continue;
   }
   try {
-    report(p.name, await p.list(key), p.listed);
+    for (const id of report(p.name, await p.list(key), p.listed)) fresh.push(`${p.name.toLowerCase()}:${id}`);
     checked++;
   } catch (err) {
     failed = true;
@@ -110,5 +127,9 @@ if (checked === 0 && !failed) {
   console.error("\nNo provider was checked. Set ANTHROPIC_API_KEY and/or OPENAI_API_KEY and run again.");
   failed = true;
 }
+// One machine-readable line: models released after the last review that are not
+// in the dropdown and not deliberately excluded. Printed only when every
+// provider with a key answered, so a failed check is never read as "none".
+if (!failed && checked > 0) console.log(`\nNEW_MODELS: ${fresh.length ? fresh.join(",") : "none"}`);
 console.log("\nTo add a model: price in lib/providers/*-pricing.ts, request profile in the adapter, label in lib/providers/catalog.ts.");
 process.exit(failed ? 1 : 0);

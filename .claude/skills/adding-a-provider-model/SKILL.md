@@ -85,3 +85,11 @@ Measured 2026-12-08 (exact match per round; golden set captured on Sonnet 4.6):
 ## Ship
 
 The probe files must be deleted before `npm run build` (the build typechecks `lib/`). PR → merge → `railway deployment list --service web --limit 1 --json` and compare `meta.commitHash` to `origin/main`. Then `npm run models:check` should no longer list the model.
+
+## The weekly scheduled task
+
+A cloud scheduled task runs `npm run models:check` weekly and acts on its last line, `NEW_MODELS: provider:id,…` or `NEW_MODELS: none`. "New" means released after `REVIEWED_THROUGH` in `scripts/check-models.mjs`, missing from the price tables, and not in `NOT_OFFERED`. It opens a PR and never merges.
+
+- A model that fails the gate, or that the owner declines, goes in `NOT_OFFERED` with the reason — otherwise the task proposes it again every week.
+- A provider reported as `skipped` was NOT checked; `NEW_MODELS: none` says nothing about it.
+- The cloud environment needs its own `ANTHROPIC_API_KEY` / `OPENAI_API_KEY`; without them the live calls and gate cannot run and the PR must say so in its title.
